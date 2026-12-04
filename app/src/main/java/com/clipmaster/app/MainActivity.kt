@@ -3,6 +3,7 @@ package com.clipmaster.app
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
+import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -192,7 +193,7 @@ class MainActivity : Activity() {
         if (trackMap.isEmpty()) throw Exception("No audio/video tracks found.")
         muxer.start()
         val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
-        val info = MediaMuxer.BufferInfo()
+        val info = MediaCodec.BufferInfo()
         extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         val baseTimeUs = extractor.sampleTime.coerceAtLeast(0L)
         while (true) {

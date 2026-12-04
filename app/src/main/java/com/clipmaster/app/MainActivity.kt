@@ -1,0 +1,203 @@
+package com.clipmaster.app
+
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Intent
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.VideoView
+import android.widget.Toast
+import java.io.File
+import java.nio.ByteBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
+
+class MainActivity : Activity() {
+    private lateinit var video: VideoView
+    private lateinit var status: TextView
+    private var sourceUri: Uri? = null
+    private var startMs = 0L
+    private var endMs = 0L
+    private var durationMs = 0L
+
+    private val pickVideo = 1001
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        buildScreen()
+    }
+
+    private fun buildScreen() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 28, 20, 20)
+            setBackgroundColor(0xFF10131B.toInt())
+        }
+        fun label(text: String, size: Float, color: Int = 0xFFFFFFFF.toInt()) =
+            TextView(this).apply { this.text = text; textSize = size; setTextColor(color) }
+        val heading = label("ClipMaster", 28f).apply { gravity = Gravity.CENTER }
+        val subtitle = label("Quick video clips • simple editing", 14f, 0xFFB9C2D0.toInt()).apply {
+            gravity = Gravity.CENTER
+        }
+        video = VideoView(this).apply {
+            setBackgroundColor(0xFF000000.toInt())
+        }
+        status = label("Choose a video from your phone to get started.", 14f, 0xFFD7DEEA.toInt())
+        val import = Button(this).apply { text = "Import phone video"; setOnClickListener { openPicker() } }
+        val markStart = Button(this).apply {
+            text = "Set clip start here"
+            setOnClickListener {
+                startMs = video.currentPosition.toLong()
+                status.text = "Start: ${formatTime(startMs)}"
+            }
+        }
+        val markEnd = Button(this).apply {
+            text = "Set clip end here"
+            setOnClickListener {
+                endMs = video.currentPosition.toLong()
+                status.text = "Clip: ${formatTime(startMs)} → ${formatTime(endMs)}"
+            }
+        }
+        val export = Button(this).apply {
+            text = "Export trimmed clip"
+            setOnClickListener { exportClip() }
+        }
+        val captions = Button(this).apply {
+            text = "Captions (coming next)"
+            setOnClickListener {
+                Toast.makeText(this@MainActivity,
+                    "Automatic speech-to-text captions are the next feature to add.", Toast.LENGTH_LONG).show()
+            }
+        }
+        listOf(heading, subtitle).forEach { root.addView(it) }
+        root.addView(video, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ).apply { topMargin = 18; bottomMargin = 12 })
+        listOf(import, markStart, markEnd, export, captions, status).forEach {
+            root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6 })
+        }
+        setContentView(root)
+    }
+
+    private fun openPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/*"
+        }
+        startActivityForResult(intent, pickVideo)
+    }
+
+    @Deprecated("Legacy callback retained for broad Android compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pickVideo && resultCode == Activity.RESULT_OK) {
+            data?.data?.let { uri ->
+                sourceUri = uri
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                video.setVideoURI(uri)
+                video.setOnPreparedListener { player ->
+                    durationMs = player.duration.toLong()
+                    endMs = durationMs
+                    player.isLooping = false
+                    video.start()
+                    status.text = "Loaded video • ${formatTime(durationMs)}"
+                }
+            }
+        }
+    }
+
+    private fun exportClip() {
+        val uri = sourceUri
+        if (uri == null) {
+            Toast.makeText(this, "Import a video first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val from = startMs
+        val to = if (endMs > from) endMs else durationMs
+        if (to <= from) {
+            Toast.makeText(this, "Set an end point after the start point.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        status.text = "Exporting clip…"
+        thread {
+            try {
+                val input = cacheDir.resolve("clipmaster-input.mp4")
+                contentResolver.openInputStream(uri)!!.use { source ->
+                    input.outputStream().use { target -> source.copyTo(target) }
+                }
+                val output = File(cacheDir, "clipmaster-${System.currentTimeMillis()}.mp4")
+                trimMp4(input, output, from * 1000, to * 1000)
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME,
+                        "ClipMaster_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4")
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/ClipMaster")
+                }
+                val saved = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw Exception("Could not create output video.")
+                contentResolver.openOutputStream(saved)!!.use { sink -> output.inputStream().use { it.copyTo(sink) } }
+                runOnUiThread { status.text = "Saved trimmed video in Movies/ClipMaster"; Toast.makeText(this, "Export complete!", Toast.LENGTH_LONG).show() }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Export failed: ${e.message}"; Toast.makeText(this, "Could not export this video.", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun trimMp4(input: File, output: File, startUs: Long, endUs: Long) {
+        val extractor = MediaExtractor()
+        extractor.setDataSource(input.absolutePath)
+        val muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val trackMap = HashMap<Int, Int>()
+        for (i in 0 until extractor.trackCount) {
+            val format = extractor.getTrackFormat(i)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+            if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+                extractor.selectTrack(i)
+                trackMap[i] = muxer.addTrack(format)
+            }
+        }
+        if (trackMap.isEmpty()) throw Exception("No audio/video tracks found.")
+        muxer.start()
+        val buffer = ByteBuffer.allocate(2 * 1024 * 1024)
+        val info = MediaMuxer.BufferInfo()
+        for ((sourceTrack, outputTrack) in trackMap) {
+            extractor.unselectTrack(sourceTrack)
+            extractor.selectTrack(sourceTrack)
+            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            while (true) {
+                buffer.clear()
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) break
+                val time = extractor.sampleTime
+                if (time > endUs) break
+                if (time >= startUs) {
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = time - startUs
+                    info.flags = extractor.sampleFlags
+                    muxer.writeSampleData(outputTrack, buffer, info)
+                }
+                if (!extractor.advance()) break
+            }
+        }
+        muxer.stop()
+        muxer.release()
+        extractor.release()
+    }
+
+    private fun formatTime(ms: Long): String =
+        String.format(Locale.US, "%02d:%02d", ms / 60000, (ms / 1000) % 60)
+}

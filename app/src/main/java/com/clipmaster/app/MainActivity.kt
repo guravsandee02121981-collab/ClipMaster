@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.VideoView
@@ -56,6 +57,25 @@ class MainActivity : Activity() {
         }
         status = label("Choose a video from your phone to get started.", 14f, 0xFFD7DEEA.toInt())
         val import = Button(this).apply { text = "Import phone video"; setOnClickListener { openPicker() } }
+        val youtubeUrl = EditText(this).apply {
+            hint = "Paste a YouTube link to open"
+            setHintTextColor(0xFF8993A3.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+            setSingleLine(true)
+        }
+        val openYoutube = Button(this).apply {
+            text = "Open YouTube"
+            setOnClickListener {
+                val link = youtubeUrl.text.toString().trim()
+                if (link.startsWith("https://www.youtube.com/") ||
+                    link.startsWith("https://youtu.be/") ||
+                    link.startsWith("https://m.youtube.com/")) {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                } else {
+                    Toast.makeText(this@MainActivity, "Enter a valid YouTube URL.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         val markStart = Button(this).apply {
             text = "Set clip start here"
             setOnClickListener {
@@ -85,7 +105,7 @@ class MainActivity : Activity() {
         root.addView(video, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ).apply { topMargin = 18; bottomMargin = 12 })
-        listOf(import, markStart, markEnd, export, captions, status).forEach {
+        listOf(import, youtubeUrl, openYoutube, markStart, markEnd, export, captions, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6 })
         }

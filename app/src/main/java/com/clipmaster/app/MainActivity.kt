@@ -191,27 +191,26 @@ class MainActivity : Activity() {
         }
         if (trackMap.isEmpty()) throw Exception("No audio/video tracks found.")
         muxer.start()
-        val buffer = ByteBuffer.allocate(2 * 1024 * 1024)
+        val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
         val info = MediaMuxer.BufferInfo()
-        for ((sourceTrack, outputTrack) in trackMap) {
-            extractor.unselectTrack(sourceTrack)
-            extractor.selectTrack(sourceTrack)
-            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-            while (true) {
-                buffer.clear()
-                val size = extractor.readSampleData(buffer, 0)
-                if (size < 0) break
-                val time = extractor.sampleTime
-                if (time > endUs) break
-                if (time >= startUs) {
-                    info.offset = 0
-                    info.size = size
-                    info.presentationTimeUs = time - startUs
-                    info.flags = extractor.sampleFlags
-                    muxer.writeSampleData(outputTrack, buffer, info)
-                }
-                if (!extractor.advance()) break
+        extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        val baseTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+        while (true) {
+            buffer.clear()
+            val size = extractor.readSampleData(buffer, 0)
+            if (size < 0) break
+            val sourceTrack = extractor.sampleTrackIndex
+            val time = extractor.sampleTime
+            val outputTrack = trackMap[sourceTrack]
+            if (time > endUs) break
+            if (outputTrack != null && time >= baseTimeUs) {
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = time - baseTimeUs
+                info.flags = extractor.sampleFlags
+                muxer.writeSampleData(outputTrack, buffer, info)
             }
+            if (!extractor.advance()) break
         }
         muxer.stop()
         muxer.release()

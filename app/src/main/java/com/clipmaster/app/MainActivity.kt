@@ -5,6 +5,8 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.media.MediaCodec
+import android.media.MediaMetadataRetriever
+import android.graphics.Bitmap
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -139,6 +141,10 @@ class MainActivity : Activity() {
             text = "Export trimmed clip"
             setOnClickListener { exportClip() }
         }
+        val highlights = Button(this).apply {
+            text = "Find highlight moments"
+            setOnClickListener { findHighlights() }
+        }
         val captions = Button(this).apply {
             text = "Add caption at current time"
             setOnClickListener { addCaption() }
@@ -151,7 +157,7 @@ class MainActivity : Activity() {
         root.addView(previewFrame, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ).apply { topMargin = 18; bottomMargin = 12 })
-        listOf(import, youtubeUrl, openYoutube, markStart, markEnd, export, captions, exportCaptions, status).forEach {
+        listOf(import, youtubeUrl, openYoutube, markStart, markEnd, export, highlights, captions, exportCaptions, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6 })
         }
@@ -210,6 +216,70 @@ class MainActivity : Activity() {
     }
 
 
+    private fun findHighlights() {
+        val uri = sourceUri
+        if (uri == null || durationMs < 5000L) {
+            Toast.makeText(this, "Import a local video at least 5 seconds long first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        status.text = "Scanning for visually active moments..."
+        thread {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(this, uri)
+                val scores = mutableListOf<Pair<Long, Double>>()
+                var previous: Bitmap? = null
+                var time = 1000L
+                while (time < durationMs - 1000L) {
+                    val frame = retriever.getFrameAtTime(time * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (frame != null) {
+                        val small = Bitmap.createScaledBitmap(frame, 32, 18, true)
+                        if (small !== frame) frame.recycle()
+                        val old = previous
+                        if (old != null) {
+                            var diff = 0.0
+                            var count = 0
+                            for (y in 0 until 18 step 2) for (x in 0 until 32 step 2) {
+                                val a = old.getPixel(x, y)
+                                val b = small.getPixel(x, y)
+                                diff += (kotlin.math.abs(((a shr 16) and 255) - ((b shr 16) and 255)) + kotlin.math.abs(((a shr 8) and 255) - ((b shr 8) and 255)) + kotlin.math.abs((a and 255) - (b and 255))) / 765.0
+                                count++
+                            }
+                            scores.add(time to diff / count)
+                            old.recycle()
+                        }
+                        previous = small
+                    }
+                    time += 2000L
+                }
+                previous?.recycle()
+                val picks = mutableListOf<Pair<Long, Double>>()
+                for (candidate in scores.sortedByDescending { it.second }) {
+                    if (picks.size == 3) break
+                    if (picks.none { kotlin.math.abs(it.first - candidate.first) < 10000L }) picks.add(candidate)
+                }
+                picks.sortBy { it.first }
+                runOnUiThread {
+                    if (picks.isEmpty()) { status.text = "No highlight suggestions found."; return@runOnUiThread }
+                    val labels = picks.mapIndexed { index, item ->
+                        val from = (item.first - 4000L).coerceAtLeast(0L)
+                        val to = (from + 8000L).coerceAtMost(durationMs)
+                        "Moment " + (index + 1) + ": " + formatTime(from) + " - " + formatTime(to)
+                    }.toTypedArray()
+                    AlertDialog.Builder(this).setTitle("Suggested highlight clips")
+                        .setItems(labels) { _, which ->
+                            startMs = (picks[which].first - 4000L).coerceAtLeast(0L)
+                            endMs = (startMs + 8000L).coerceAtMost(durationMs)
+                            status.text = "Highlight selected. Tap Export trimmed clip to save it."
+                        }.setPositiveButton("Close", null).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Highlight scan failed: " + e.message }
+            } finally {
+                try { retriever.release() } catch (_: Exception) {}
+            }
+        }
+    }
     private fun addCaption() {
         if (sourceUri == null || durationMs <= 0L) {
             Toast.makeText(this, "Import and play a phone video first.", Toast.LENGTH_SHORT).show()

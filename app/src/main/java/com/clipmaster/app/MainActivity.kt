@@ -25,6 +25,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.VideoView
+import android.widget.MediaController
 import android.widget.Toast
 import java.io.File
 import java.net.HttpURLConnection
@@ -170,13 +171,18 @@ class MainActivity : Activity() {
         }
         listOf(heading, subtitle).forEach { root.addView(it) }
         root.addView(previewFrame, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(220)
         ).apply { topMargin = 18; bottomMargin = 12 })
         listOf(import, youtubeUrl, openYoutube, markStart, markEnd, export, highlights, aiBackendUrl, aiHighlights, captions, exportCaptions, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6 })
         }
-        setContentView(root)
+        val scroll = android.widget.ScrollView(this).apply {
+            fillViewport = true
+            setBackgroundColor(0xFF10131B.toInt())
+            addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        setContentView(scroll)
     }
 
     private fun extractYouTubeId(link: String): String? {
@@ -219,12 +225,19 @@ class MainActivity : Activity() {
                 video.visibility = ViewGroup.VISIBLE
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 video.setVideoURI(uri)
+                val mediaController = MediaController(this)
+                mediaController.setAnchorView(video)
+                video.setMediaController(mediaController)
                 video.setOnPreparedListener { player ->
                     durationMs = player.duration.toLong()
                     endMs = durationMs
                     player.isLooping = false
                     video.start()
-                    status.text = "Loaded video • ${formatTime(durationMs)}"
+                    status.text = "Loaded video • ${formatTime(durationMs)}. Tap preview for playback controls."
+                }
+                video.setOnErrorListener { _, what, extra ->
+                    status.text = "Preview playback error ($what/$extra). Try another MP4 video."
+                    true
                 }
             }
         }
@@ -504,6 +517,8 @@ class MainActivity : Activity() {
         muxer.release()
         extractor.release()
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun formatTime(ms: Long): String =
         String.format(Locale.US, "%02d:%02d", ms / 60000, (ms / 1000) % 60)

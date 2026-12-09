@@ -1,6 +1,7 @@
 package com.clipmaster.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.media.MediaCodec
@@ -34,6 +35,8 @@ class MainActivity : Activity() {
     private lateinit var video: VideoView
     private lateinit var youtubePreview: WebView
     private lateinit var status: TextView
+    private lateinit var captionOverlay: TextView
+    private val captionLines = mutableListOf<Triple<Long, Long, String>>()
     private var sourceUri: Uri? = null
     private var startMs = 0L
     private var endMs = 0L
@@ -70,6 +73,12 @@ class MainActivity : Activity() {
             webViewClient = WebViewClient()
             visibility = ViewGroup.GONE
         }
+        captionOverlay = label("", 18f).apply {
+            gravity = Gravity.CENTER
+            setPadding(12, 8, 12, 8)
+            setBackgroundColor(0x99000000.toInt())
+            visibility = ViewGroup.GONE
+        }
         val previewFrame = FrameLayout(this).apply {
             addView(video, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -77,6 +86,10 @@ class MainActivity : Activity() {
             addView(youtubePreview, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
+            addView(captionOverlay, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply { setMargins(12, 0, 12, 24) })
         }
         status = label("Choose a video from your phone to get started.", 14f, 0xFFD7DEEA.toInt())
         val import = Button(this).apply { text = "Import phone video"; setOnClickListener { openPicker() } }
@@ -127,17 +140,18 @@ class MainActivity : Activity() {
             setOnClickListener { exportClip() }
         }
         val captions = Button(this).apply {
-            text = "Captions (coming next)"
-            setOnClickListener {
-                Toast.makeText(this@MainActivity,
-                    "Automatic speech-to-text captions are the next feature to add.", Toast.LENGTH_LONG).show()
-            }
+            text = "Add caption at current time"
+            setOnClickListener { addCaption() }
+        }
+        val exportCaptions = Button(this).apply {
+            text = "Export subtitles (.SRT)"
+            setOnClickListener { exportCaptions() }
         }
         listOf(heading, subtitle).forEach { root.addView(it) }
         root.addView(previewFrame, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ).apply { topMargin = 18; bottomMargin = 12 })
-        listOf(import, youtubeUrl, openYoutube, markStart, markEnd, export, captions, status).forEach {
+        listOf(import, youtubeUrl, openYoutube, markStart, markEnd, export, captions, exportCaptions, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6 })
         }
@@ -193,6 +207,70 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+
+    private fun addCaption() {
+        if (sourceUri == null || durationMs <= 0L) {
+            Toast.makeText(this, "Import and play a phone video first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val input = EditText(this).apply {
+            hint = "Type the subtitle for this moment"
+            minLines = 2
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Add subtitle")
+            .setView(input)
+            .setPositiveButton("Add") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isNotEmpty()) {
+                    val from = video.currentPosition.toLong()
+                    val to = (from + 3000L).coerceAtMost(durationMs)
+                    if (to > from) {
+                        captionLines.add(Triple(from, to, text))
+                        captionOverlay.text = text
+                        captionOverlay.visibility = ViewGroup.VISIBLE
+                        status.text = "Caption added at ${formatTime(from)} • ${captionLines.size} total"
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun exportCaptions() {
+        if (captionLines.isEmpty()) {
+            Toast.makeText(this, "Add at least one caption first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME,
+                    "ClipMaster_subtitles_${System.currentTimeMillis()}.srt")
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/x-subrip")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ClipMaster")
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw Exception("Could not create subtitle file.")
+            val srt = captionLines.sortedBy { it.first }.mapIndexed { index, item ->
+                (index + 1).toString() + "\n" + formatSrtTime(item.first) + " --> " +
+                    formatSrtTime(item.second) + "\n" + item.third + "\n"
+            }.joinToString("\n")
+            contentResolver.openOutputStream(uri)!!.bufferedWriter().use { it.write(srt) }
+            status.text = "Subtitles saved in Downloads/ClipMaster"
+            Toast.makeText(this, "Subtitle file exported!", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            status.text = "Subtitle export failed: ${e.message}"
+        }
+    }
+
+    private fun formatSrtTime(ms: Long): String {
+        val hours = ms / 3_600_000
+        val minutes = (ms / 60_000) % 60
+        val seconds = (ms / 1_000) % 60
+        val millis = ms % 1_000
+        return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
     }
 
     private fun exportClip() {

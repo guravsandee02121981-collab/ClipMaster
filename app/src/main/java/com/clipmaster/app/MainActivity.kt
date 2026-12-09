@@ -15,7 +15,6 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -69,16 +68,7 @@ class MainActivity : Activity() {
         val subtitle = label("Quick video clips • simple editing", 14f, 0xFFB9C2D0.toInt()).apply {
             gravity = Gravity.CENTER
         }
-        video = object : VideoView(this) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val measuredWidth = ViewGroup.getChildMeasureSpec(widthMeasureSpec, 0, ViewGroup.LayoutParams.MATCH_PARENT)
-                val measuredHeight = ViewGroup.getChildMeasureSpec(heightMeasureSpec, 0, ViewGroup.LayoutParams.MATCH_PARENT)
-                setMeasuredDimension(
-                    View.MeasureSpec.getSize(widthMeasureSpec),
-                    View.MeasureSpec.getSize(heightMeasureSpec)
-                )
-            }
-        }.apply {
+        video = VideoView(this).apply {
             setBackgroundColor(0xFF000000.toInt())
         }
         youtubePreview = WebView(this).apply {

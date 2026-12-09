@@ -13,6 +13,10 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -28,6 +32,7 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private lateinit var video: VideoView
+    private lateinit var youtubePreview: WebView
     private lateinit var status: TextView
     private var sourceUri: Uri? = null
     private var startMs = 0L
@@ -56,24 +61,50 @@ class MainActivity : Activity() {
         video = VideoView(this).apply {
             setBackgroundColor(0xFF000000.toInt())
         }
+        youtubePreview = WebView(this).apply {
+            setBackgroundColor(0xFF000000.toInt())
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            webChromeClient = WebChromeClient()
+            webViewClient = WebViewClient()
+            visibility = ViewGroup.GONE
+        }
+        val previewFrame = FrameLayout(this).apply {
+            addView(video, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            addView(youtubePreview, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+        }
         status = label("Choose a video from your phone to get started.", 14f, 0xFFD7DEEA.toInt())
         val import = Button(this).apply { text = "Import phone video"; setOnClickListener { openPicker() } }
         val youtubeUrl = EditText(this).apply {
-            hint = "Paste a YouTube link to open"
+            hint = "Paste a YouTube link to preview here"
             setHintTextColor(0xFF8993A3.toInt())
             setTextColor(0xFFFFFFFF.toInt())
             setSingleLine(true)
         }
         val openYoutube = Button(this).apply {
-            text = "Open YouTube"
+            text = "Preview YouTube here"
             setOnClickListener {
-                val link = youtubeUrl.text.toString().trim()
-                if (link.startsWith("https://www.youtube.com/") ||
-                    link.startsWith("https://youtu.be/") ||
-                    link.startsWith("https://m.youtube.com/")) {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                val videoId = extractYouTubeId(youtubeUrl.text.toString().trim())
+                if (videoId != null) {
+                    video.visibility = ViewGroup.GONE
+                    youtubePreview.visibility = ViewGroup.VISIBLE
+                    val html = """
+                        <!doctype html><html><body style="margin:0;background:#000;">
+                        <iframe width="100%" height="100%" style="position:absolute;inset:0;border:0"
+                        src="https://www.youtube.com/embed/$videoId?playsinline=1&rel=0"
+                        title="YouTube video player" frameborder="0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        allowfullscreen></iframe></body></html>
+                    """.trimIndent()
+                    youtubePreview.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", null)
+                    status.text = "YouTube preview loaded. Playback depends on the video's embed settings."
                 } else {
-                    Toast.makeText(this@MainActivity, "Enter a valid YouTube URL.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Enter a valid YouTube video link.", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -103,7 +134,7 @@ class MainActivity : Activity() {
             }
         }
         listOf(heading, subtitle).forEach { root.addView(it) }
-        root.addView(video, LinearLayout.LayoutParams(
+        root.addView(previewFrame, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ).apply { topMargin = 18; bottomMargin = 12 })
         listOf(import, youtubeUrl, openYoutube, markStart, markEnd, export, captions, status).forEach {
@@ -113,7 +144,29 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun extractYouTubeId(link: String): String? {
+        return try {
+            val uri = Uri.parse(link)
+            val host = uri.host?.lowercase(Locale.US) ?: return null
+            val id = when {
+                host == "youtu.be" -> uri.lastPathSegment
+                host == "youtube.com" || host == "www.youtube.com" || host == "m.youtube.com" -> {
+                    when {
+                        uri.path == "/watch" -> uri.getQueryParameter("v")
+                        uri.pathSegments.firstOrNull() == "shorts" -> uri.pathSegments.getOrNull(1)
+                        uri.pathSegments.firstOrNull() == "embed" -> uri.pathSegments.getOrNull(1)
+                        else -> null
+                    }
+                }
+                else -> null
+            }
+            id?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+        } catch (_: Exception) { null }
+    }
+
     private fun openPicker() {
+        video.visibility = ViewGroup.VISIBLE
+        youtubePreview.visibility = ViewGroup.GONE
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "video/*"
@@ -127,6 +180,8 @@ class MainActivity : Activity() {
         if (requestCode == pickVideo && resultCode == Activity.RESULT_OK) {
             data?.data?.let { uri ->
                 sourceUri = uri
+                youtubePreview.visibility = ViewGroup.GONE
+                video.visibility = ViewGroup.VISIBLE
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 video.setVideoURI(uri)
                 video.setOnPreparedListener { player ->

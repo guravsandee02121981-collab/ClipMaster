@@ -147,7 +147,7 @@ class MainActivity : Activity() {
         val markEnd = Button(this).apply {
             text = "Set clip end here"
             setOnClickListener {
-                endMs = video.currentPosition.toLong()
+                endMs = (mediaPlayer?.currentPosition ?: 0).toLong()
                 status.text = "Clip: ${formatTime(startMs)} → ${formatTime(endMs)}"
             }
         }
@@ -448,7 +448,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Add") { _, _ ->
                 val text = input.text.toString().trim()
                 if (text.isNotEmpty()) {
-                    val from = video.currentPosition.toLong()
+                    val from = (mediaPlayer?.currentPosition ?: 0).toLong()
                     val to = (from + 3000L).coerceAtMost(durationMs)
                     if (to > from) {
                         captionLines.add(Triple(from, to, text))

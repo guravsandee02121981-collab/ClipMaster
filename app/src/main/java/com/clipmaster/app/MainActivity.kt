@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.media.MediaCodec
+import android.media.MediaPlayer
 import android.media.MediaMetadataRetriever
 import android.graphics.Bitmap
 import android.media.MediaExtractor
@@ -15,6 +16,8 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.view.Gravity
+import android.view.Surface
+import android.view.TextureView
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -24,8 +27,6 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.VideoView
-import android.widget.MediaController
 import android.widget.Toast
 import java.io.File
 import java.net.HttpURLConnection
@@ -38,7 +39,9 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
-    private lateinit var video: VideoView
+    private lateinit var video: TextureView
+    private var mediaPlayer: MediaPlayer? = null
+    private var videoSurface: Surface? = null
     private lateinit var youtubePreview: WebView
     private lateinit var status: TextView
     private lateinit var captionOverlay: TextView
@@ -68,8 +71,14 @@ class MainActivity : Activity() {
         val subtitle = label("Quick video clips • simple editing", 14f, 0xFFB9C2D0.toInt()).apply {
             gravity = Gravity.CENTER
         }
-        video = VideoView(this).apply {
+        video = TextureView(this).apply {
             setBackgroundColor(0xFF000000.toInt())
+            isOpaque = true
+            setOnClickListener {
+                mediaPlayer?.let { player ->
+                    if (player.isPlaying) player.pause() else player.start()
+                }
+            }
         }
         youtubePreview = WebView(this).apply {
             setBackgroundColor(0xFF000000.toInt())
@@ -131,7 +140,7 @@ class MainActivity : Activity() {
         val markStart = Button(this).apply {
             text = "Set clip start here"
             setOnClickListener {
-                startMs = video.currentPosition.toLong()
+                startMs = (mediaPlayer?.currentPosition ?: 0).toLong()
                 status.text = "Start: ${formatTime(startMs)}"
             }
         }
@@ -224,25 +233,72 @@ class MainActivity : Activity() {
                 youtubePreview.visibility = ViewGroup.GONE
                 video.visibility = ViewGroup.VISIBLE
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                video.setVideoURI(uri)
-                val mediaController = MediaController(this)
-                mediaController.setAnchorView(video)
-                video.setMediaController(mediaController)
-                video.setOnPreparedListener { player ->
-                    durationMs = player.duration.toLong()
-                    endMs = durationMs
-                    player.isLooping = false
-                    video.start()
-                    status.text = "Loaded video • ${formatTime(durationMs)}. Tap preview for playback controls."
-                }
-                video.setOnErrorListener { _, what, extra ->
-                    status.text = "Preview playback error ($what/$extra). Try another MP4 video."
-                    true
-                }
+                prepareVideo(uri)
             }
         }
     }
 
+
+    private fun prepareVideo(uri: Uri) {
+        try {
+            mediaPlayer?.release()
+            mediaPlayer = null
+            videoSurface?.release()
+            videoSurface = null
+
+            val startPlayer = {
+                val texture = video.surfaceTexture
+                if (texture != null) {
+                    val surface = Surface(texture)
+                    videoSurface = surface
+                    val player = MediaPlayer()
+                    mediaPlayer = player
+                    player.setDataSource(this, uri)
+                    player.setSurface(surface)
+                    player.setOnPreparedListener { mp ->
+                        durationMs = mp.duration.toLong()
+                        endMs = durationMs
+                        mp.isLooping = false
+                        mp.start()
+                        status.text = "Loaded video • ${formatTime(durationMs)}. Tap preview to pause or play."
+                    }
+                    player.setOnErrorListener { _, what, extra ->
+                        status.text = "Preview playback error ($what/$extra)."
+                        true
+                    }
+                    player.setOnCompletionListener { status.text = "Video finished • tap preview to replay." }
+                    player.prepareAsync()
+                }
+            }
+            if (video.isAvailable) {
+                startPlayer()
+            } else {
+                video.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {
+                        startPlayer()
+                    }
+                    override fun onSurfaceTextureSizeChanged(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {}
+                    override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean {
+                        mediaPlayer?.setSurface(null)
+                        videoSurface?.release()
+                        videoSurface = null
+                        return true
+                    }
+                    override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) {}
+                }
+            }
+        } catch (e: Exception) {
+            status.text = "Could not start video preview: ${e.message}"
+        }
+    }
+
+    override fun onDestroy() {
+        mediaPlayer?.release()
+        mediaPlayer = null
+        videoSurface?.release()
+        videoSurface = null
+        super.onDestroy()
+    }
 
     private fun findHighlights() {
         val uri = sourceUri

@@ -96,7 +96,7 @@ export default {
         .filter(item => item.type === "output_text" || item.type === "text")
         .map(item => item.text || "")
         .join("\n");
-      const cleaned = outputText.replace(/^\\s*```(?:json)?\\s*/i, "").replace(/\\s*```\\s*$/, "").trim();
+      const cleaned = outputText.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
       let parsed;
       try {
         parsed = JSON.parse(cleaned);

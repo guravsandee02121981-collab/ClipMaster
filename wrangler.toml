@@ -1,0 +1,4 @@
+name = "clipmaster-ai"
+main = "ai-backend/worker.js"
+compatibility_date = "2026-12-09"
+workers_dev = true

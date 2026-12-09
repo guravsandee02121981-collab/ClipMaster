@@ -68,7 +68,16 @@ class MainActivity : Activity() {
         val subtitle = label("Quick video clips • simple editing", 14f, 0xFFB9C2D0.toInt()).apply {
             gravity = Gravity.CENTER
         }
-        video = VideoView(this).apply {
+        video = object : VideoView(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val measuredWidth = ViewGroup.getChildMeasureSpec(widthMeasureSpec, 0, ViewGroup.LayoutParams.MATCH_PARENT)
+                val measuredHeight = ViewGroup.getChildMeasureSpec(heightMeasureSpec, 0, ViewGroup.LayoutParams.MATCH_PARENT)
+                setMeasuredDimension(
+                    View.MeasureSpec.getSize(widthMeasureSpec),
+                    View.MeasureSpec.getSize(heightMeasureSpec)
+                )
+            }
+        }.apply {
             setBackgroundColor(0xFF000000.toInt())
         }
         youtubePreview = WebView(this).apply {

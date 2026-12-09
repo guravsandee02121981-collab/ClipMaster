@@ -308,6 +308,7 @@ class MainActivity : Activity() {
         }
         getSharedPreferences("clipmaster", MODE_PRIVATE).edit().putString("ai_backend_url", endpoint).apply()
         status.text = "Uploading video securely for AI analysis..."
+        val mimeType = contentResolver.getType(uri) ?: "video/mp4"
         thread {
             var connection: HttpURLConnection? = null
             try {

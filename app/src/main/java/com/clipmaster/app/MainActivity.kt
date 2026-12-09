@@ -27,6 +27,9 @@ import android.widget.TextView
 import android.widget.VideoView
 import android.widget.Toast
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -38,6 +41,7 @@ class MainActivity : Activity() {
     private lateinit var youtubePreview: WebView
     private lateinit var status: TextView
     private lateinit var captionOverlay: TextView
+    private lateinit var aiBackendUrl: EditText
     private val captionLines = mutableListOf<Triple<Long, Long, String>>()
     private var sourceUri: Uri? = null
     private var startMs = 0L
@@ -145,7 +149,18 @@ class MainActivity : Activity() {
             text = "Find highlight moments"
             setOnClickListener { findHighlights() }
         }
-        val captions = Button(this).apply {
+        aiBackendUrl = EditText(this).apply {
+            hint = "Your secure AI backend URL (https://.../analyze)"
+            setHintTextColor(0xFF8993A3.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+            setSingleLine(true)
+            setText(getSharedPreferences("clipmaster", MODE_PRIVATE).getString("ai_backend_url", ""))
+        }
+        val aiHighlights = Button(this).apply {
+            text = "AI find viral moments (online)"
+            setOnClickListener { findHighlightsWithAi() }
+        }
+                val captions = Button(this).apply {
             text = "Add caption at current time"
             setOnClickListener { addCaption() }
         }
@@ -157,7 +172,7 @@ class MainActivity : Activity() {
         root.addView(previewFrame, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ).apply { topMargin = 18; bottomMargin = 12 })
-        listOf(import, youtubeUrl, openYoutube, markStart, markEnd, export, highlights, captions, exportCaptions, status).forEach {
+        listOf(import, youtubeUrl, openYoutube, markStart, markEnd, export, highlights, aiBackendUrl, aiHighlights, captions, exportCaptions, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6 })
         }
@@ -277,6 +292,74 @@ class MainActivity : Activity() {
                 runOnUiThread { status.text = "Highlight scan failed: " + e.message }
             } finally {
                 try { retriever.release() } catch (_: Exception) {}
+            }
+        }
+    }
+    private fun findHighlightsWithAi() {
+        val uri = sourceUri
+        if (uri == null || durationMs < 5000L) {
+            Toast.makeText(this, "Import a local phone video first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val endpoint = aiBackendUrl.text.toString().trim().trimEnd('/')
+        if (!endpoint.startsWith("https://") || !endpoint.endsWith("/analyze")) {
+            Toast.makeText(this, "Enter your secure HTTPS backend URL ending in /analyze.", Toast.LENGTH_LONG).show()
+            return
+        }
+        getSharedPreferences("clipmaster", MODE_PRIVATE).edit().putString("ai_backend_url", endpoint).apply()
+        status.text = "Uploading video securely for AI analysis..."
+        thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val boundary = "ClipMaster-" + System.currentTimeMillis()
+                connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 30000
+                    readTimeout = 180000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                    setRequestProperty("Accept", "application/json")
+                    setChunkedStreamingMode(0)
+                }
+                connection.outputStream.use { output ->
+                    val header = "--$boundary\r\nContent-Disposition: form-data; name=\"video\"; filename=\"clipmaster-video.mp4\"\r\nContent-Type: video/mp4\r\n\r\n"
+                    output.write(header.toByteArray(Charsets.UTF_8))
+                    contentResolver.openInputStream(uri)!!.use { input -> input.copyTo(output, 64 * 1024) }
+                    output.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
+                }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+                if (code !in 200..299) throw Exception(JSONObject(body).optString("error", "AI backend error ($code)"))
+                val json = JSONObject(body)
+                val array = json.optJSONArray("highlights") ?: org.json.JSONArray()
+                val results = mutableListOf<Triple<Long, Long, String>>()
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    val from = (item.optDouble("start", 0.0) * 1000).toLong().coerceIn(0L, durationMs)
+                    val to = (item.optDouble("end", 0.0) * 1000).toLong().coerceIn(0L, durationMs)
+                    if (to > from) {
+                        val title = item.optString("title", "Highlight")
+                        val reason = item.optString("reason", "AI-selected moment")
+                        results.add(Triple(from, to, "$title — $reason"))
+                    }
+                }
+                runOnUiThread {
+                    if (results.isEmpty()) { status.text = "AI couldn't find a strong highlight in this video."; return@runOnUiThread }
+                    val labels = results.mapIndexed { index, item ->
+                        "${index + 1}. ${formatTime(item.first)}–${formatTime(item.second)}  ${item.third}"
+                    }.toTypedArray()
+                    AlertDialog.Builder(this).setTitle("AI highlight suggestions")
+                        .setItems(labels) { _, which ->
+                            startMs = results[which].first
+                            endMs = results[which].second
+                            status.text = "AI highlight selected. Tap Export trimmed clip to save it."
+                        }.setPositiveButton("Close", null).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "AI analysis failed: ${e.message}" }
+            } finally {
+                connection?.disconnect()
             }
         }
     }

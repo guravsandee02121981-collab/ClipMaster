@@ -178,7 +178,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6 })
         }
         val scroll = android.widget.ScrollView(this).apply {
-            fillViewport = true
+            isFillViewport = true
             setBackgroundColor(0xFF10131B.toInt())
             addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
